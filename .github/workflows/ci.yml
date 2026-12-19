@@ -1,0 +1,52 @@
+name: ScaleCart CI
+on:
+  push:
+  pull_request:
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_logic.py'
+      - run: python -m compileall -q common services scripts
+      - run: cp .env.example .env
+      - run: docker compose config --quiet
+      - run: docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d --build
+      - run: |
+          for i in $(seq 1 90); do
+            if curl --fail --silent http://localhost:8080/health && curl --fail --silent http://localhost:3000/ >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - run: docker compose run --rm seed-admin
+      - run: docker compose run --rm seed
+      - name: Integration tests
+        env:
+          RUN_INTEGRATION: '1'
+          INVENTORY_DIRECT_URL: http://127.0.0.1:8003/api
+          INTERNAL_API_KEY: local-demo-internal-change-me
+        run: python -m unittest discover -s tests -p 'test_integration.py'
+      - name: Compose logs
+        if: always()
+        run: docker compose logs --tail=100
+      - name: Cleanup isolated CI stack
+        if: always()
+        run: docker compose down -v

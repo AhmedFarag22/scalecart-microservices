@@ -1,0 +1,11 @@
+services:
+  auth-service:
+    ports: ["127.0.0.1:8001:8000"]
+  catalog-service:
+    ports: ["127.0.0.1:8002:8000"]
+  inventory-service:
+    ports: ["127.0.0.1:8003:8000"]
+  order-service:
+    ports: ["127.0.0.1:8004:8000"]
+  postgres:
+    ports: ["127.0.0.1:5433:5432"]

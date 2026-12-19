@@ -1,0 +1,10 @@
+export type User = {id:string; name:string; email:string; role:'admin'|'customer'; created_at:string};
+export type Product = {id:string;name:string;description:string;category:string;price:string;image_url:string|null;sold_count:number;created_at:string;active:boolean};
+export type Stock = {product_id:string;available_quantity:number;reserved_quantity:number;sold_quantity:number;updated_at:string};
+export type OrderStatus='PENDING'|'PROCESSING'|'CONFIRMED'|'FAILED';
+export type Fulfillment='UNFULFILLED'|'PACKED'|'SHIPPED'|'DELIVERED';
+export type Order={id:string;user_id:string;status:OrderStatus;total_amount:string;created_at:string;fulfillment_status:Fulfillment;failure_reason:string|null;attempts:number;items:{product_id:string;product_name:string;quantity:number;unit_price:string}[]};
+export type Page<T>={items:T[];total:number;page:number;limit:number;total_pages?:number};
+export type ProductInput=Pick<Product,'name'|'description'|'category'|'price'|'image_url'>;
+export const money=(value:string|number)=>new Intl.NumberFormat('en-EG',{style:'currency',currency:'EGP',maximumFractionDigits:2}).format(Number(value));
+export const short=(value:string)=>value.slice(0,8).toUpperCase();

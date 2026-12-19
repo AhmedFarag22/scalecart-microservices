@@ -1,0 +1,338 @@
+name: scalecart-v2
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+    volumes:
+    - postgres_data:/var/lib/postgresql/data
+    - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d postgres
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test:
+      - CMD
+      - redis-cli
+      - ping
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  rabbitmq:
+    image: rabbitmq:4-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
+    volumes:
+    - rabbitmq_data:/var/lib/rabbitmq
+    ports:
+    - 127.0.0.1:15672:15672
+    healthcheck:
+      test:
+      - CMD
+      - rabbitmq-diagnostics
+      - -q
+      - ping
+      interval: 10s
+      timeout: 5s
+      retries: 20
+  auth-migration:
+    build:
+      context: .
+      dockerfile: services/auth-service/Dockerfile
+    image: scalecart-v2-auth:local
+    command:
+    - alembic
+    - upgrade
+    - head
+    restart: 'no'
+    environment: &id001
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/auth_db
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+    depends_on:
+      postgres:
+        condition: service_healthy
+  auth-service:
+    build:
+      context: .
+      dockerfile: services/auth-service/Dockerfile
+    image: scalecart-v2-auth:local
+    restart: unless-stopped
+    environment: *id001
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-migration:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=2)
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  catalog-migration:
+    build:
+      context: .
+      dockerfile: services/catalog-service/Dockerfile
+    image: scalecart-v2-catalog:local
+    command:
+    - alembic
+    - upgrade
+    - head
+    restart: 'no'
+    environment: &id002
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/catalog_db
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      REDIS_URL: redis://redis:6379/0
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672/%2F
+    depends_on:
+      postgres:
+        condition: service_healthy
+  catalog-service:
+    build:
+      context: .
+      dockerfile: services/catalog-service/Dockerfile
+    image: scalecart-v2-catalog:local
+    restart: unless-stopped
+    environment: *id002
+    depends_on:
+      postgres:
+        condition: service_healthy
+      catalog-migration:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=2)
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  inventory-migration:
+    build:
+      context: .
+      dockerfile: services/inventory-service/Dockerfile
+    image: scalecart-v2-inventory:local
+    command:
+    - alembic
+    - upgrade
+    - head
+    restart: 'no'
+    environment: &id003
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/inventory_db
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      CATALOG_SERVICE_URL: http://catalog-service:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+  inventory-service:
+    build:
+      context: .
+      dockerfile: services/inventory-service/Dockerfile
+    image: scalecart-v2-inventory:local
+    restart: unless-stopped
+    environment: *id003
+    depends_on:
+      postgres:
+        condition: service_healthy
+      inventory-migration:
+        condition: service_completed_successfully
+      catalog-service:
+        condition: service_healthy
+    healthcheck:
+      test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=2)
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  order-migration:
+    build:
+      context: .
+      dockerfile: services/order-service/Dockerfile
+    image: scalecart-v2-order:local
+    command:
+    - alembic
+    - upgrade
+    - head
+    restart: 'no'
+    environment: &id004
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/order_db
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672/%2F
+      CATALOG_SERVICE_URL: http://catalog-service:8000
+      INVENTORY_SERVICE_URL: http://inventory-service:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+  order-service:
+    build:
+      context: .
+      dockerfile: services/order-service/Dockerfile
+    image: scalecart-v2-order:local
+    restart: unless-stopped
+    environment: *id004
+    depends_on:
+      postgres:
+        condition: service_healthy
+      order-migration:
+        condition: service_completed_successfully
+      catalog-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+    healthcheck:
+      test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=2)
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  order-worker:
+    image: scalecart-v2-order:local
+    build:
+      context: .
+      dockerfile: services/order-service/Dockerfile
+    command:
+    - python
+    - -m
+    - order_app.worker
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/order_db
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672/%2F
+      CATALOG_SERVICE_URL: http://catalog-service:8000
+      INVENTORY_SERVICE_URL: http://inventory-service:8000
+    depends_on:
+      order-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+  catalog-consumer:
+    image: scalecart-v2-catalog:local
+    build:
+      context: .
+      dockerfile: services/catalog-service/Dockerfile
+    command:
+    - python
+    - -m
+    - catalog_app.consumer
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/catalog_db
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      REDIS_URL: redis://redis:6379/0
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672/%2F
+    depends_on:
+      catalog-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+  gateway:
+    build:
+      context: gateway
+    restart: unless-stopped
+    ports:
+    - 127.0.0.1:8080:80
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+    healthcheck:
+      test:
+      - CMD
+      - wget
+      - -q
+      - -O
+      - '-'
+      - http://127.0.0.1/health
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  frontend:
+    build:
+      context: frontend
+    restart: unless-stopped
+    ports:
+    - 127.0.0.1:3000:80
+    depends_on:
+      gateway:
+        condition: service_healthy
+  seed-admin:
+    profiles:
+    - tools
+    image: scalecart-v2-auth:local
+    build:
+      context: .
+      dockerfile: services/auth-service/Dockerfile
+    command:
+    - python
+    - -m
+    - auth_app.bootstrap
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/auth_db
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
+    depends_on:
+      auth-service:
+        condition: service_healthy
+  seed:
+    profiles:
+    - tools
+    image: scalecart-v2-auth:local
+    build:
+      context: .
+      dockerfile: services/auth-service/Dockerfile
+    volumes:
+    - ./scripts:/scripts:ro
+    command:
+    - python
+    - /scripts/seed.py
+    environment:
+      API_URL: http://gateway/api
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
+      SEED_CUSTOMER_PASSWORD: ${SEED_CUSTOMER_PASSWORD}
+    depends_on:
+      gateway:
+        condition: service_healthy
+      order-worker:
+        condition: service_started
+volumes:
+  postgres_data: {}
+  rabbitmq_data: {}

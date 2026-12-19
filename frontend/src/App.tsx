@@ -1,0 +1,7 @@
+import {Navigate,Route,Routes,Outlet} from 'react-router-dom';
+import {useAuth} from './stores';
+import {CustomerLayout,Shop,ProductDetails,AuthPage,Cart,MyOrders} from './customer';
+import {AdminLayout,Dashboard,AdminProducts,Inventory,AdminOrders,Customers,Analytics} from './admin';
+function Guard({role}:{role:'customer'|'admin'}){const user=useAuth(s=>s.user),token=useAuth(s=>s.token);if(!token||!user)return <Navigate to="/login" replace/>;if(user.role!==role)return <Navigate to={user.role==='admin'?'/admin':'/'} replace/>;return <Outlet/>}
+function NotFound(){return <main className="container"><h1>Page not found</h1><a href="/">Back to shop</a></main>}
+export default function App(){return <Routes><Route element={<CustomerLayout/>}><Route index element={<Shop/>}/><Route path="/products/:id" element={<ProductDetails/>}/><Route path="/cart" element={<Cart/>}/><Route path="/login" element={<AuthPage/>}/><Route path="/register" element={<AuthPage signup/>}/><Route element={<Guard role="customer"/>}><Route path="/orders" element={<MyOrders/>}/></Route></Route><Route element={<Guard role="admin"/>}><Route path="/admin" element={<AdminLayout/>}><Route index element={<Dashboard/>}/><Route path="products" element={<AdminProducts/>}/><Route path="inventory" element={<Inventory/>}/><Route path="orders" element={<AdminOrders/>}/><Route path="customers" element={<Customers/>}/><Route path="analytics" element={<Analytics/>}/></Route></Route><Route path="*" element={<NotFound/>}/></Routes>}
